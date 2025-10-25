@@ -1,0 +1,225 @@
+═══════════════════════════════════════════════════════════════
+  BattleTank FFA - Studio 설정 가이드
+═══════════════════════════════════════════════════════════════
+
+이 가이드는 Roblox Studio에서 직접 맵을 생성하는 방법입니다.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+1단계: 모듈 스크립트 추가
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Roblox Studio 열기
+2. Explorer에서 ReplicatedStorage 찾기
+3. ReplicatedStorage에 다음 2개 추가:
+
+   ┌─────────────────────────────────────┐
+   │ ReplicatedStorage                   │
+   │  ├─ ModuleScript (이름: Config)     │
+   │  └─ ModuleScript (이름: PropFactory)│
+   └─────────────────────────────────────┘
+
+4. 각 ModuleScript 더블클릭해서 열기
+5. 아래 파일 내용 복사 & 붙여넣기:
+   - Config.lua → Config 모듈에 붙여넣기
+   - PropFactory.lua → PropFactory 모듈에 붙여넣기
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+2단계: 맵 생성 스크립트 추가 (편집 모드에서 실행)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Explorer에서 ServerScriptService 찾기
+2. ServerScriptService에 Script 추가 (이름: QuickMapGen)
+3. 아래 내용을 QuickMapGen 스크립트에 붙여넣기
+4. 스크립트의 "Enabled" 속성을 체크 ✅
+
+   ⚠️ 중요: "Script"를 추가해야 합니다 (LocalScript 아님!)
+
+5. 저장 후 Studio를 닫았다가 다시 열기
+
+6. 다시 열면 자동으로 맵이 생성됩니다!
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+QuickMapGen 스크립트 내용 (아래 복사)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+-- 이 스크립트를 ServerScriptService에 "Script"로 추가하세요
+-- (LocalScript 아님!)
+
+local RunService = game:GetService("RunService")
+
+-- Studio 편집 모드에서만 실행
+if not RunService:IsRunning() then
+	print("🎮 편집 모드 감지 - 맵 생성 시작")
+
+	local RS = game:GetService("ReplicatedStorage")
+
+	-- Config와 PropFactory 로드
+	local Config = RS:WaitForChild("Config", 5)
+	local PropFactory = RS:WaitForChild("PropFactory", 5)
+
+	if not Config or not PropFactory then
+		warn("❌ Config 또는 PropFactory 모듈을 찾을 수 없습니다!")
+		warn("ReplicatedStorage에 모듈이 있는지 확인하세요.")
+		return
+	end
+
+	Config = require(Config)
+	PropFactory = require(PropFactory)
+
+	-- 노이즈 함수
+	local function noise(x, z, s)
+		return math.sin(x*s) * math.cos(z*s) * 0.5
+			+ math.sin(x*s*2 + z*s) * 0.25
+			+ math.cos(z*s*2 - x*s*0.5) * 0.25
+	end
+
+	local function blend(x, z)
+		local d = math.sqrt(x*x + z*z)
+		if d < Config.CENTER_FLAT_RADIUS then return 1
+		elseif d < Config.CENTER_FLAT_RADIUS + Config.TERRAIN.CENTER_SMOOTHING then
+			return 1 - (d - Config.CENTER_FLAT_RADIUS) / Config.TERRAIN.CENTER_SMOOTHING
+		else return 0 end
+	end
+
+	local function height(x, z)
+		local b = blend(x, z)
+		local h = Config.TERRAIN.BASE_HEIGHT + noise(x, z, Config.TERRAIN.NOISE_SCALE) * Config.TERRAIN.NOISE_AMPLITUDE
+		return Config.TERRAIN.CENTER_HEIGHT * b + h * (1 - b)
+	end
+
+	local function material(x, z)
+		return noise(x, z, Config.TERRAIN.HUMIDITY_SCALE) > Config.TERRAIN.MUD_THRESHOLD
+			and Config.TERRAIN.MUD_MATERIAL or Config.TERRAIN.GROUND_MATERIAL
+	end
+
+	-- 지형 생성
+	print("1️⃣ 지형 생성 중...")
+	local terrain = workspace.Terrain
+	terrain:Clear()
+
+	local half = Config.MAP_SIZE / 2
+	local voxel = Config.TERRAIN.VOXEL_SIZE
+
+	for x = -half, half, voxel do
+		for z = -half, half, voxel do
+			local h = height(x, z)
+			for y = 0, h, voxel do
+				terrain:FillBlock(CFrame.new(x, y, z), Vector3.new(voxel, voxel, voxel), material(x, z))
+			end
+		end
+		if x % 50 == 0 then wait() end -- Studio 멈춤 방지
+	end
+	print("✅ 지형 생성 완료!")
+
+	-- 경계 벽
+	print("2️⃣ 경계 벽 생성 중...")
+	local walls = workspace:FindFirstChild("BoundaryWalls")
+	if walls then walls:Destroy() end
+	walls = Instance.new("Folder", workspace)
+	walls.Name = "BoundaryWalls"
+
+	local function wall(name, size, pos)
+		local w = Instance.new("Part", walls)
+		w.Name = name
+		w.Size = size
+		w.Position = pos
+		w.Anchored = true
+		w.CanCollide = true
+		w.Transparency = Config.BOUNDARY.TRANSPARENCY
+		w.Material = Config.BOUNDARY.MATERIAL
+		w.Color = Config.BOUNDARY.COLOR
+	end
+
+	local bh = Config.BOUNDARY.HEIGHT
+	local bt = Config.BOUNDARY.THICKNESS
+	wall("North", Vector3.new(Config.MAP_SIZE, bh, bt), Vector3.new(0, bh/2, half))
+	wall("South", Vector3.new(Config.MAP_SIZE, bh, bt), Vector3.new(0, bh/2, -half))
+	wall("East", Vector3.new(bt, bh, Config.MAP_SIZE), Vector3.new(half, bh/2, 0))
+	wall("West", Vector3.new(bt, bh, Config.MAP_SIZE), Vector3.new(-half, bh/2, 0))
+	print("✅ 경계 벽 완료!")
+
+	-- 프롭 배치
+	print("3️⃣ 프롭 배치 중...")
+	local placed = {}
+	local rand = Random.new()
+
+	local function valid(p)
+		if math.sqrt(p.X^2 + p.Z^2) < Config.PROPS.MIN_DISTANCE_FROM_CENTER then return false end
+		for _, v in ipairs(placed) do
+			if math.sqrt((p.X-v.X)^2 + (p.Z-v.Z)^2) < Config.PROPS.MIN_PROP_SPACING then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- 나무
+	local trees = workspace:FindFirstChild("Trees")
+	if trees then trees:Destroy() end
+	trees = Instance.new("Folder", workspace)
+	trees.Name = "Trees"
+
+	local tc = 0
+	for i = 1, Config.PROPS.TREE_COUNT * 100 do
+		if tc >= Config.PROPS.TREE_COUNT then break end
+		local p = Vector3.new(rand:NextNumber(-half+10, half-10), 0, rand:NextNumber(-half+10, half-10))
+		if valid(p) then
+			local t = PropFactory.CreateTree(rand:NextNumber(Config.PROPS.TREE_MIN_SCALE, Config.PROPS.TREE_MAX_SCALE))
+			if PropFactory.PlacePropOnTerrain(t, p) then
+				t.Parent = trees
+				table.insert(placed, p)
+				tc = tc + 1
+			else t:Destroy() end
+		end
+		if i % 50 == 0 then wait() end
+	end
+	print("✅ 나무", tc, "개")
+
+	-- 바위
+	local rocks = workspace:FindFirstChild("Rocks")
+	if rocks then rocks:Destroy() end
+	rocks = Instance.new("Folder", workspace)
+	rocks.Name = "Rocks"
+
+	local rc = 0
+	for i = 1, Config.PROPS.ROCK_COUNT * 100 do
+		if rc >= Config.PROPS.ROCK_COUNT then break end
+		local p = Vector3.new(rand:NextNumber(-half+10, half-10), 0, rand:NextNumber(-half+10, half-10))
+		if valid(p) then
+			local r = PropFactory.CreateRock(rand:NextNumber(Config.PROPS.ROCK_MIN_SCALE, Config.PROPS.ROCK_MAX_SCALE))
+			if PropFactory.PlacePropOnTerrain(r, p) then
+				r.Parent = rocks
+				table.insert(placed, p)
+				rc = rc + 1
+			else r:Destroy() end
+		end
+		if i % 50 == 0 then wait() end
+	end
+	print("✅ 바위", rc, "개")
+
+	print("🎉 맵 생성 완료!")
+	print("맵 크기:", Config.MAP_SIZE, "×", Config.MAP_SIZE)
+	print("총 프롭:", tc + rc, "개")
+end
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+문제 해결
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+❓ "Config를 찾을 수 없습니다" 에러?
+   → ReplicatedStorage에 ModuleScript를 추가했는지 확인
+   → 이름이 정확히 "Config", "PropFactory"인지 확인
+
+❓ 아무것도 안 생성됨?
+   → Output 창 열기 (View > Output)
+   → 에러 메시지 확인
+
+❓ 지형만 생성되고 나무/바위가 없음?
+   → PropFactory 모듈 내용이 제대로 붙여넣어졌는지 확인
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+완료!
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+이제 편집 화면에서 지형과 프롭을 볼 수 있습니다!
+카메라를 이동해서 맵을 확인하세요.
